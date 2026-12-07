@@ -24,6 +24,7 @@ class ActivityLogger
         'Quiz' => 'اختبار', 'QuizQuestion' => 'سؤال اختبار', 'QuizAttempt' => 'محاولة اختبار',
         'AttendancePoint' => 'رمز QR حضور', 'AttendanceRecord' => 'تسجيل حضور', 'AttendanceExcuse' => 'عذر غياب',
         'Supplier' => 'مطبعة/مورد', 'PurchaseOrder' => 'طلب شراء', 'PurchaseOrderEvent' => 'حدث طلب شراء', 'SupplierPayment' => 'دفعة للمطبعة',
+        'FeeItem' => 'بند رسوم', 'StudentCharge' => 'رسوم/خصم طالب', 'StudentPayment' => 'سند قبض',
     ];
 
     /** أسماء الحقول بالعربية (ما لم يرد هنا يظهر باسمه) */
@@ -137,6 +138,8 @@ class ActivityLogger
                 'Section' => (string) ($m->full_name ?? $m->name),
                 'PurchaseOrder' => ($m->number ?? '').' '.$m->title,
                 'SupplierPayment' => ($m->supplier?->name ?? '').' – '.$m->amount,
+                'StudentCharge' => ($m->student?->name ?? '').' – '.$m->description.' – '.$m->amount,
+                'StudentPayment' => ($m->student?->name ?? '').' – '.$m->amount.' ('.$m->receipt_no.')',
                 default => (string) ($m->name ?? $m->title ?? '#'.$m->getKey()),
             };
         } catch (\Throwable $e) {

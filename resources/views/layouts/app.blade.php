@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Noto+Kufi+Arabic:wght@600;700&display=swap">
-    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=16">
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=17">
     @include('partials.pwa-head')
 </head>
 <body>
@@ -33,6 +33,7 @@
                 @perm('components')<a href="{{ route('admin.components.index') }}" @class(['active' => request()->routeIs('admin.components.*')])>عناصر الدرجة</a>@endperm
                 @perm('activity')<a href="{{ route('admin.activity.index') }}" @class(['active' => request()->routeIs('admin.activity.*')])>سجل الحركات</a>@endperm
                 @perm('attendance')<a href="{{ route('admin.attendance.index') }}" @class(['active' => request()->routeIs('admin.attendance.*')])>حضور المدرسين</a>@endperm
+                @perm('fees')<a href="{{ route('admin.fees.index') }}" @class(['active' => request()->routeIs('admin.fees.*')])>رسوم الطلاب</a>@endperm
                 @perm('finance')<a href="{{ route('admin.finance.index') }}" @class(['active' => request()->routeIs('admin.finance.*')])>المالية</a>@endperm
                 @if(in_array(auth()->user()->role, ['staff', 'admin']))<a href="{{ route('attendance.scan') }}" @class(['active' => request()->routeIs('attendance.scan')])>📍 حضوري</a>@endif
                 @if(auth()->user()->isAdmin())<a href="{{ route('admin.users.index') }}" @class(['active' => request()->routeIs('admin.users.*')])>المستخدمون والصلاحيات</a>@endif

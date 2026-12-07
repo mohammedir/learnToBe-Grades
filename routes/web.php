@@ -193,6 +193,29 @@ Route::middleware('auth')->group(function () {
         });
 
         // الاختبارات: الإدارة تتابعها وتنشئها نيابة عن المدرسين
+        // المالية ← رسوم الطلاب
+        Route::prefix('fees')->name('fees.')->group(function () {
+            Route::middleware('perm:fees,view')->group(function () {
+                Route::get('/', [Admin\FeeController::class, 'index'])->name('index');
+                Route::get('export', [Admin\FeeController::class, 'export'])->name('export');
+                Route::get('items', [Admin\FeeController::class, 'items'])->name('items');
+                Route::get('payments', [Admin\FeeController::class, 'payments'])->name('payments');
+                Route::get('student/{student}', [Admin\FeeController::class, 'student'])->name('student');
+                Route::get('student/{student}/print', [Admin\FeeController::class, 'statementPrint'])->name('student.print');
+                Route::get('receipt/{payment}', [Admin\FeeController::class, 'receipt'])->name('receipt');
+            });
+            Route::middleware('perm:fees,edit')->group(function () {
+                Route::post('student/{student}/payments', [Admin\FeeController::class, 'storePayment'])->name('payments.store');
+                Route::post('student/{student}/charges', [Admin\FeeController::class, 'storeCharge'])->name('charges.store');
+                Route::delete('charges/{charge}', [Admin\FeeController::class, 'destroyCharge'])->name('charges.destroy');
+                Route::delete('payments/{payment}', [Admin\FeeController::class, 'destroyPayment'])->name('payments.destroy');
+                Route::post('items', [Admin\FeeController::class, 'storeItem'])->name('items.store');
+                Route::put('items/{item}', [Admin\FeeController::class, 'updateItem'])->name('items.update');
+                Route::post('items/{item}/apply', [Admin\FeeController::class, 'applyItem'])->name('items.apply');
+                Route::delete('items/{item}', [Admin\FeeController::class, 'destroyItem'])->name('items.destroy');
+            });
+        });
+
         // سجل الحركات
         Route::get('activity', [Admin\ActivityController::class, 'index'])->middleware('perm:activity,view')->name('activity.index');
 

@@ -38,6 +38,16 @@ class Student extends Authenticatable
         ];
     }
 
+    public function charges(): HasMany
+    {
+        return $this->hasMany(StudentCharge::class);
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(StudentPayment::class);
+    }
+
     public function statusChanger(): BelongsTo
     {
         return $this->belongsTo(User::class, 'status_changed_by');
