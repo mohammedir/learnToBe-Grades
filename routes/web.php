@@ -193,6 +193,9 @@ Route::middleware('auth')->group(function () {
         });
 
         // الاختبارات: الإدارة تتابعها وتنشئها نيابة عن المدرسين
+        // سجل الحركات
+        Route::get('activity', [Admin\ActivityController::class, 'index'])->middleware('perm:activity,view')->name('activity.index');
+
         // حضور المدرسين
         Route::prefix('attendance')->name('attendance.')->group(function () {
             Route::middleware('perm:attendance,view')->group(function () {

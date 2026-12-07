@@ -36,7 +36,7 @@ class MarkWriter
 
         $key = ['student_id' => $student->id, 'subject_id' => $assignment->subject_id, 'assessment_component_id' => $component->id];
         if ($data['score'] === null) {
-            Mark::where($key)->delete();
+            Mark::where($key)->first()?->delete(); // عبر النموذج ليُسجَّل في سجل الحركات
         } else {
             Mark::updateOrCreate($key, ['score' => $data['score'], 'entered_by' => $by->id]);
         }

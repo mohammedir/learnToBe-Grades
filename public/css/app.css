@@ -888,3 +888,9 @@ body.quiz-away .quiz-protected{filter:blur(12px)}
 .vis-box{flex-basis:100%;display:flex;flex-direction:column;gap:6px;background:var(--sunk);border-radius:12px;padding:10px 12px}
 .total-toggle{font-weight:700}
 .subject.no-total .parts{margin-top:4px}
+/* سجل الحركات */
+.log-table td{vertical-align:top}
+.nowrap{white-space:nowrap}
+.log-changes{list-style:none;margin:4px 0 0;padding:0;font-size:13px}
+.log-changes .old{color:var(--bad);text-decoration:line-through;opacity:.85}
+.log-changes .new{color:var(--ok);font-weight:600}

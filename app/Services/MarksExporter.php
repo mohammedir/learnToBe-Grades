@@ -24,54 +24,177 @@ class MarksExporter
         return $this->download($book, 'درجات '.$subject->name.' - '.$section->full_name.'.xlsx');
     }
 
-    /** كل الكشوف المكلّفة: ورقة لكل شعبة فيها مجموع كل مادة، وورقة تفصيلية */
+    /**
+     * درجات كل الطلاب: كل طالب في سطر واحد، ومواده بجانب بعض (لكل مادة عناصرها ثم مجموعها)، ثم المعدل.
+     * ورقة «كل الطلاب» لجميع الشعب، ثم ورقة لكل شعبة بنفس الشكل.
+     */
     public function all(): StreamedResponse
     {
         $book = new Spreadsheet;
         $book->removeSheetByIndex(0);
         $components = AssessmentComponent::active()->get();
 
-        $detail = $book->createSheet();
-        $detail->setTitle('تفصيلي');
-        $detailRows = [array_merge(['الشعبة', 'المادة', 'المدرس', 'اسم الطالب', 'الجنس'],
-            $components->map(fn ($c) => $c->name.' ('.$this->num($c->max_score).')')->all(), ['المجموع'])];
-
-        $sections = Section::ordered()->with('gradeLevel')->get();
-        foreach ($sections as $section) {
-            $assignments = TeachingAssignment::with(['subject', 'teacher'])
-                ->where('section_id', $section->id)->get()->sortBy('subject.sort_order');
+        $allSubjects = collect();   // subject_id => Subject (لكل المدرسة)
+        $sectionData = [];          // لكل شعبة: [section, subjects, sheets, students]
+        foreach (Section::ordered()->with('gradeLevel')->get() as $section) {
+            $assignments = TeachingAssignment::with(['subject', 'teacher'])->where('section_id', $section->id)->get()
+                ->sortBy(fn ($a) => sprintf('%05d|%s', $a->subject->sort_order ?? 0, $a->subject->name))->values();
             if ($assignments->isEmpty()) {
                 continue;
             }
-            $sheets = $assignments->map(fn ($a) => [$a, new GradeSheet($section, $a->subject)]);
-            $students = $sheets->first()[1]->students;
-
-            $ws = $book->createSheet();
-            $ws->setTitle($this->sheetTitle($section->full_name));
-            $rows = [array_merge(['م', 'اسم الطالب', 'الجنس'], $assignments->map(fn ($a) => $a->subject->name)->all())];
-            foreach ($students as $i => $st) {
-                $rows[] = array_merge([$i + 1, $st->name, $st->gender_label],
-                    $sheets->map(fn ($p) => $p[1]->total($st->id))->all());
+            $sheets = $assignments->mapWithKeys(fn ($a) => [$a->subject_id => new GradeSheet($section, $a->subject)]);
+            foreach ($assignments as $a) {
+                $allSubjects[$a->subject_id] = $a->subject;
             }
-            $ws->fromArray($rows, null, 'A1', true);
-            $this->style($ws, count($rows[0]), count($rows));
+            $sectionData[] = [$section, $assignments, $sheets, $sheets->first()->students];
+        }
+        $allSubjects = $allSubjects->sortBy(fn ($s) => sprintf('%05d|%s', $s->sort_order ?? 0, $s->name))->values();
 
-            foreach ($sheets as [$a, $sheet]) {
-                foreach ($sheet->students as $st) {
-                    if (! isset($sheet->marks[$st->id])) {
-                        continue;
-                    }
-                    $detailRows[] = array_merge([$section->full_name, $a->subject->name, $a->teacher->name, $st->name, $st->gender_label],
-                        $sheet->components->map(fn ($c) => $sheet->score($st->id, $c->id))->all(), [$sheet->total($st->id)]);
-                }
+        // الورقة المجمّعة
+        $ws = $book->createSheet();
+        $ws->setTitle('كل الطلاب');
+        $rows = [];
+        foreach ($sectionData as [$section, $assignments, $sheets, $students]) {
+            foreach ($students as $st) {
+                $rows[] = [[$section->full_name, $st->name, $st->gender_label], $this->studentCells($st->id, $allSubjects, $sheets, $components)];
             }
         }
+        $this->wide($ws, 'درجات كل الطلاب — '.now()->format('Y/m/d'), ['الشعبة', 'اسم الطالب', 'الجنس'], $allSubjects, $components, $rows);
 
-        $detail->fromArray($detailRows, null, 'A1', true);
-        $this->style($detail, count($detailRows[0]), count($detailRows));
+        // ورقة لكل شعبة
+        foreach ($sectionData as [$section, $assignments, $sheets, $students]) {
+            $ws = $book->createSheet();
+            $ws->setTitle($this->sheetTitle($section->full_name));
+            $subjects = $assignments->pluck('subject');
+            $rows = $students->map(fn ($st) => [[$st->name, $st->gender_label], $this->studentCells($st->id, $subjects, $sheets, $components)])->all();
+            $teachers = $assignments->mapWithKeys(fn ($a) => [$a->subject_id => $a->teacher?->name]);
+            $this->wide($ws, $section->full_name.' — درجات الطلاب', ['اسم الطالب', 'الجنس'], $subjects, $components, $rows, $teachers);
+        }
+
+        if (! $book->getSheetCount()) {
+            $book->createSheet()->setCellValue('A1', 'لا توجد كشوف بعد.');
+        }
         $book->setActiveSheetIndex(0);
 
         return $this->download($book, 'درجات الطلاب - كل الشعب.xlsx');
+    }
+
+    /** قيم طالب واحد: لكل مادة [درجة كل عنصر..., المجموع]، ثم المعدل */
+    private function studentCells(int $studentId, $subjects, $sheets, $components): array
+    {
+        $cells = [];
+        $percents = [];
+        foreach ($subjects as $sub) {
+            $sheet = $sheets[$sub->id] ?? null;
+            if (! $sheet) {
+                $cells[] = array_fill(0, $components->count() + 1, null);
+                continue;
+            }
+            $vals = $components->map(fn ($c) => $sheet->score($studentId, $c->id))->all();
+            $vals[] = $sheet->total($studentId);
+            $cells[] = $vals;
+            if ($sheet->isComplete($studentId) && $sheet->maxTotal() > 0) {
+                $percents[] = $sheet->total($studentId) / $sheet->maxTotal() * 100;
+            }
+        }
+
+        return [$cells, $percents ? round(array_sum($percents) / count($percents), 1) : null];
+    }
+
+    /**
+     * جدول عريض: صف عنوان، ثم صف أسماء المواد (مدموج فوق عناصرها)، ثم صف العناصر، ثم سطر لكل طالب.
+     */
+    private function wide(Worksheet $ws, string $title, array $lead, $subjects, $components, array $rows, $teachers = null): void
+    {
+        $ws->setRightToLeft(true);
+        $C = fn (int $i) => \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($i);
+        $per = $components->count() + 1;
+        $leadN = count($lead) + 1; // + عمود «م»
+        $lastCol = $leadN + $subjects->count() * $per + 1;
+        $L = $C($lastCol);
+        $max = $this->num((float) $components->sum('max_score'));
+
+        // العنوان
+        $ws->mergeCells("A1:{$L}1");
+        $ws->setCellValue('A1', 'مدرسة تعلم لتكون الخاصة — '.$title);
+        $ws->getStyle("A1:{$L}1")->getFont()->setBold(true)->setSize(14)->setName('Arial')->getColor()->setRGB('FFFFFF');
+        $ws->getStyle("A1:{$L}1")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('1F3864');
+        $ws->getStyle('A1')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER);
+        $ws->getRowDimension(1)->setRowHeight(26);
+
+        // رؤوس الأعمدة الثابتة (مدموجة على صفين)
+        foreach (array_merge(['م'], $lead) as $i => $h) {
+            $col = $C($i + 1);
+            $ws->mergeCells("{$col}2:{$col}3");
+            $ws->setCellValue("{$col}2", $h);
+        }
+        $ws->mergeCells("{$L}2:{$L}3");
+        $ws->setCellValue("{$L}2", 'المعدل %');
+
+        // رؤوس المواد والعناصر
+        $palette = ['DCE6F4', 'E8F1E4', 'FBEFD9', 'EDE4F3', 'DDF0F0', 'F6E2E2'];
+        foreach ($subjects->values() as $k => $sub) {
+            $from = $leadN + 1 + $k * $per;
+            $to = $from + $per - 1;
+            $ws->mergeCells($C($from).'2:'.$C($to).'2');
+            $ws->setCellValue($C($from).'2', $sub->name.($teachers && ($teachers[$sub->id] ?? null) ? ' — '.$teachers[$sub->id] : ''));
+            foreach ($components->values() as $j => $c) {
+                $ws->setCellValue($C($from + $j).'3', $c->name.' ('.$this->num($c->max_score).')');
+            }
+            $ws->setCellValue($C($to).'3', 'المجموع ('.$max.')');
+            $fill = $palette[$k % count($palette)];
+            $ws->getStyle($C($from).'2:'.$C($to).(3 + count($rows)))->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB($fill);
+            $ws->getStyle($C($to).'3:'.$C($to).(3 + count($rows)))->getFont()->setBold(true);
+            for ($x = $from; $x <= $to; $x++) {
+                $ws->getColumnDimension($C($x))->setWidth($x === $to ? 10 : 9);
+            }
+        }
+
+        // البيانات
+        $r = 4;
+        foreach ($rows as $i => [$leadVals, [$cells, $avg]]) {
+            $line = array_merge([$i + 1], $leadVals);
+            foreach ($cells as $vals) {
+                array_push($line, ...$vals);
+            }
+            $line[] = $avg;
+            $ws->fromArray($line, null, "A{$r}", true);
+            $r++;
+        }
+        $end = max(3, $r - 1);
+
+        $head = $ws->getStyle("A2:{$L}3");
+        $head->getFont()->setBold(true)->setName('Arial');
+        $head->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER)->setWrapText(true);
+        $ws->getStyle("A2:".$C($leadN)."3")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('2F5DA8');
+        $ws->getStyle("A2:".$C($leadN)."3")->getFont()->getColor()->setRGB('FFFFFF');
+        $ws->getStyle("{$L}2:{$L}3")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('1F3864');
+        $ws->getStyle("{$L}2:{$L}3")->getFont()->getColor()->setRGB('FFFFFF');
+        $ws->getRowDimension(2)->setRowHeight(24);
+        $ws->getRowDimension(3)->setRowHeight(34);
+        $all = $ws->getStyle("A2:{$L}{$end}");
+        $all->getBorders()->getAllBorders()->setBorderStyle(\PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN)->getColor()->setRGB('B7C3D6');
+        // إطار واضح حول كل مادة ليسهل تتبع درجات الطالب
+        foreach ($subjects->values() as $k => $sub) {
+            $from = $leadN + 1 + $k * $per;
+            $ws->getStyle($C($from).'2:'.$C($from + $per - 1).$end)->getBorders()->getOutline()
+                ->setBorderStyle(\PhpOffice\PhpSpreadsheet\Style\Border::BORDER_MEDIUM)->getColor()->setRGB('1F3864');
+        }
+        $ws->getStyle("A4:{$L}{$end}")->getFont()->setName('Arial');
+        $ws->getStyle("A4:{$L}{$end}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $nameCol = $C(array_search('اسم الطالب', $lead) + 2);
+        $ws->getStyle("{$nameCol}4:{$nameCol}{$end}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        $ws->getStyle("{$nameCol}4:{$nameCol}{$end}")->getFont()->setBold(true);
+        $ws->getStyle("{$L}4:{$L}{$end}")->getFont()->setBold(true);
+        $ws->getColumnDimension('A')->setWidth(5);
+        foreach ($lead as $i => $h) {
+            $ws->getColumnDimension($C($i + 2))->setWidth($h === 'اسم الطالب' ? 30 : ($h === 'الشعبة' ? 24 : 7));
+        }
+        $ws->getColumnDimension($L)->setWidth(10);
+        // تثبيت اسم الطالب والرؤوس عند التمرير
+        $ws->freezePane($C($leadN + 1).'4');
+        $ws->getPageSetup()->setOrientation(\PhpOffice\PhpSpreadsheet\Worksheet\PageSetup::ORIENTATION_LANDSCAPE)->setFitToWidth(1)->setFitToHeight(0);
+        $ws->getPageSetup()->setRowsToRepeatAtTopByStartAndEnd(2, 3);
     }
 
     /**
