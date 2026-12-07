@@ -213,6 +213,11 @@ Route::middleware('auth')->group(function () {
                 Route::put('items/{item}', [Admin\FeeController::class, 'updateItem'])->name('items.update');
                 Route::post('items/{item}/apply', [Admin\FeeController::class, 'applyItem'])->name('items.apply');
                 Route::delete('items/{item}', [Admin\FeeController::class, 'destroyItem'])->name('items.destroy');
+                Route::put('portal-toggle', [Admin\FeeController::class, 'portalToggle'])->name('portal-toggle');
+                Route::put('student/{student}/joined', [Admin\FeeController::class, 'joined'])->name('joined');
+                Route::post('student/{student}/plans', [Admin\FeeController::class, 'storePlan'])->name('plans.store');
+                Route::put('plans/{plan}', [Admin\FeeController::class, 'updatePlan'])->name('plans.update');
+                Route::delete('plans/{plan}', [Admin\FeeController::class, 'destroyPlan'])->name('plans.destroy');
             });
         });
 

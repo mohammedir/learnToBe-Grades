@@ -46,6 +46,7 @@ class HomeController extends Controller
             'title' => Setting::get('grades_title', 'نتائج الفصل الدراسي الأول'),
             'report' => $published ? new StudentReport($student) : null,
             'showTotal' => \App\Support\GradeVisibility::showTotal(),
+            'fees' => self::fees($student),
             'visibleIds' => \App\Support\GradeVisibility::componentIds(),
             'notes' => $off('notes') ? collect() : $student->notes()->with(['subject', 'author'])->limit(30)->get(),
             'quizzes' => $off('quizzes') ? collect() : \App\Services\StudentQuizzes::for($student),
@@ -54,5 +55,21 @@ class HomeController extends Controller
             'gradesOff' => $off('grades'),
             'gradesOffReason' => collect($lock['notes'])->first(fn ($n) => in_array(\App\Support\PortalLock::FEATURES['grades'], $n['labels']))['reason'] ?? '',
         ]);
+    }
+
+    /** الرسوم في البوابة (إن أظهرتها الإدارة): الأشهر وحالتها والمتبقي */
+    private static function fees($student): ?array
+    {
+        if (\App\Models\Setting::get('fees_in_portal', '0') !== '1') {
+            return null;
+        }
+        \App\Services\MonthlyBilling::run($student);
+        $st = \App\Services\FeeLedger::statement($student);
+        if ($st['rows']->isEmpty() && ! $student->feePlans()->exists()) {
+            return null;
+        }
+
+        return ['grid' => \App\Services\MonthlyBilling::grid($student), 'balance' => $st['balance'], 'paid' => $st['paid'],
+            'payments' => $student->payments()->latest('paid_at')->limit(5)->get()];
     }
 }

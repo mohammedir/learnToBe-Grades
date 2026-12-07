@@ -14,3 +14,11 @@ Artisan::command('school:prune-logs', function () {
 })->purpose('حذف سجل الحركات الأقدم من أسبوع');
 
 \Illuminate\Support\Facades\Schedule::command('school:prune-logs')->weekly();
+
+// الرسوم الشهرية: إضافة مستحقات الأشهر التي حلّت (تحدث تلقائياً أيضاً عند فتح صفحات الرسوم)
+Artisan::command('school:bill-monthly', function () {
+    $n = \App\Services\MonthlyBilling::run();
+    $this->info("أُضيف {$n} مستحق شهري.");
+})->purpose('إضافة مستحقات الرسوم الشهرية');
+
+\Illuminate\Support\Facades\Schedule::command('school:bill-monthly')->dailyAt('00:30');

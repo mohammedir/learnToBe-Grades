@@ -22,6 +22,8 @@
     <div class="stat money-due"><b @class(['owe' => $st['balance'] > 0])>{{ $M($st['balance']) }}</b><span>{{ $st['balance'] < 0 ? 'رصيد زائد للطالب' : 'المتبقي' }}</span></div>
 </div>
 
+@include('admin.fees._monthly')
+
 @perm('fees', 'edit')
 <div class="grid2 fee-forms">
     <form class="panel form" method="post" action="{{ route('admin.fees.payments.store', $student) }}">

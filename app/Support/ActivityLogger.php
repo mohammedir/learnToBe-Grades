@@ -24,7 +24,7 @@ class ActivityLogger
         'Quiz' => 'اختبار', 'QuizQuestion' => 'سؤال اختبار', 'QuizAttempt' => 'محاولة اختبار',
         'AttendancePoint' => 'رمز QR حضور', 'AttendanceRecord' => 'تسجيل حضور', 'AttendanceExcuse' => 'عذر غياب',
         'Supplier' => 'مطبعة/مورد', 'PurchaseOrder' => 'طلب شراء', 'PurchaseOrderEvent' => 'حدث طلب شراء', 'SupplierPayment' => 'دفعة للمطبعة',
-        'FeeItem' => 'بند رسوم', 'StudentCharge' => 'رسوم/خصم طالب', 'StudentPayment' => 'سند قبض',
+        'FeeItem' => 'بند رسوم', 'StudentCharge' => 'رسوم/خصم طالب', 'StudentPayment' => 'سند قبض', 'StudentFeePlan' => 'اشتراك رسوم شهرية',
     ];
 
     /** أسماء الحقول بالعربية (ما لم يرد هنا يظهر باسمه) */

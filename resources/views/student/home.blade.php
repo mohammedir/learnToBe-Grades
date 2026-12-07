@@ -84,6 +84,29 @@
 </section>
 @endif
 
+@if($fees)
+    @php($MS = \App\Services\MonthlyBilling::STATUS)
+    <section class="panel fees-portal">
+        <div class="section-title"><h2>الرسوم المدرسية</h2>
+            <span class="pill {{ $fees['balance'] > 0 ? 'off' : 'done' }}">{{ $fees['balance'] > 0 ? 'المتبقي: '.\App\Support\Money::fmt($fees['balance']) : 'لا مبالغ مستحقة' }}</span></div>
+        @foreach($fees['grid'] as $g)
+            <p class="muted small" style="margin:4px 0">{{ $g['plan']->feeItem?->name }} — {{ \App\Support\Money::fmt($g['plan']->monthly_amount) }} شهرياً</p>
+            <div class="month-grid">
+                @foreach($g['months'] as $mo)
+                    <div class="mcell {{ $mo['status'] }}">
+                        <b>{{ $mo['start']->locale('ar')->translatedFormat('F Y') }}</b>
+                        @if($mo['start']->day !== 1)<small>{{ $mo['start']->format('j/n') }} – {{ $mo['end']->format('j/n') }}</small>@endif
+                        <span class="pill {{ $MS[$mo['status']][1] }}" style="width:fit-content">{{ $MS[$mo['status']][0] }}</span>
+                    </div>
+                @endforeach
+            </div>
+        @endforeach
+        @if($fees['payments']->isNotEmpty())
+            <p class="muted small" style="margin-bottom:0">آخر الدفعات: @foreach($fees['payments'] as $p){{ $p->paid_at->format('Y/m/d') }} ({{ \App\Support\Money::fmt($p->amount) }})@if(! $loop->last) · @endif @endforeach</p>
+        @endif
+    </section>
+@endif
+
 @if($gradesOff)
     <div class="panel empty-state"><b>عرض الدرجات متوقف مؤقتاً</b><p>{{ $gradesOffReason ?: 'ستظهر درجاتك هنا عند إعادة تفعيلها من إدارة المدرسة.' }}</p></div>
 @elseif(! $published)

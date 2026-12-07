@@ -31,7 +31,7 @@ class FeeLedger
     {
         $lines = collect();
         foreach ($student->charges()->with('creator')->get() as $c) {
-            $lines->push(['date' => $c->created_at, 'type' => $c->kind, 'text' => $c->description.($c->due_date ? ' (استحقاق '.$c->due_date->format('Y/m/d').')' : ''),
+            $lines->push(['date' => $c->due_date && $c->plan_id ? $c->due_date->copy() : $c->created_at, 'type' => $c->kind, 'text' => $c->description.($c->due_date && ! $c->plan_id ? ' (استحقاق '.$c->due_date->format('Y/m/d').')' : ''),
                 'debit' => $c->kind === 'charge' ? $c->amount : 0, 'credit' => $c->kind === 'discount' ? $c->amount : 0, 'by' => $c->creator?->name, 'model' => $c]);
         }
         foreach ($student->payments()->with('recorder')->get() as $p) {

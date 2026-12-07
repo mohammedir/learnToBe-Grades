@@ -23,6 +23,7 @@ class FeeController extends Controller
     /** الطلاب وأرصدتهم */
     public function index(Request $request)
     {
+        \App\Services\MonthlyBilling::runDaily();
         $f = $request->only(['grade', 'section', 'status', 'q', 'inactive', 'sort']);
         $q = $this->filtered($f);
         $all = (clone $q)->get();
@@ -124,12 +125,74 @@ class FeeController extends Controller
     public function student(Student $student)
     {
         $student->load('section.gradeLevel');
+        \App\Services\MonthlyBilling::run($student);
 
         return view('admin.fees.student', [
             'student' => $student,
             'st' => FeeLedger::statement($student),
             'items' => FeeItem::where('is_active', true)->get(),
+            'grid' => \App\Services\MonthlyBilling::grid($student),
         ]);
+    }
+
+    /** تاريخ التحاق الطالب، مع نقل بداية استحقاق اشتراكاته الشهرية إليه (اختياري) */
+    public function joined(Request $request, Student $student)
+    {
+        $data = $request->validate(['joined_at' => ['nullable', 'date']], [], ['joined_at' => 'تاريخ الالتحاق']);
+        $student->update(['joined_at' => $data['joined_at'] ?? null]);
+        $moved = 0;
+        if ($request->boolean('move_plans') && $student->joined_at) {
+            foreach ($student->feePlans()->with('feeItem')->get() as $plan) {
+                $start = \App\Services\MonthlyBilling::defaultStart($plan->feeItem, $student);
+                if ($plan->start_date->toDateString() !== $start) {
+                    $plan->update(['start_date' => $start]);
+                    \App\Services\MonthlyBilling::rebuild($plan->setRelation('student', $student));
+                    $moved++;
+                }
+            }
+        }
+
+        return back()->with('status', 'حُفظ تاريخ الالتحاق'.($moved ? " وعُدّلت بداية استحقاق {$moved} اشتراك" : '').'.');
+    }
+
+    /** اشتراك طالب واحد في بند شهري (طالب جديد مثلاً) بتاريخ بدء خاص */
+    public function storePlan(Request $request, Student $student)
+    {
+        $data = $request->validate([
+            'fee_item_id' => ['required', Rule::exists('fee_items', 'id')->where('frequency', 'monthly')],
+            'start_date' => ['required', 'date'],
+            'monthly_amount' => ['nullable', 'numeric', 'min:0', 'max:1000000'],
+        ], [], ['fee_item_id' => 'البند الشهري', 'start_date' => 'بداية الاستحقاق']);
+        $item = FeeItem::find($data['fee_item_id']);
+        if ($student->feePlans()->where('fee_item_id', $item->id)->exists()) {
+            return back()->with('warning', 'الطالب مشترك في هذا البند مسبقاً؛ عدّل اشتراكه بدلاً من ذلك.');
+        }
+        $student->feePlans()->create(['fee_item_id' => $item->id, 'monthly_amount' => $data['monthly_amount'] ?? $item->amount,
+            'start_date' => $data['start_date'], 'created_by' => $request->user()->id]);
+        \App\Services\MonthlyBilling::run($student);
+
+        return back()->with('status', 'أُضيف الاشتراك الشهري «'.$item->name.'» ابتداءً من '.\Illuminate\Support\Carbon::parse($data['start_date'])->format('Y/m/d').'.');
+    }
+
+    /** تعديل اشتراك: المبلغ الشهري، بداية الاستحقاق، نهايته، أو إيقافه */
+    public function updatePlan(Request $request, \App\Models\StudentFeePlan $plan)
+    {
+        $data = $request->validate([
+            'monthly_amount' => ['required', 'numeric', 'min:0', 'max:1000000'],
+            'start_date' => ['required', 'date'],
+            'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
+        ], [], ['monthly_amount' => 'المبلغ الشهري', 'start_date' => 'بداية الاستحقاق', 'end_date' => 'نهاية الاستحقاق']);
+        $plan->update($data + ['end_date' => $data['end_date'] ?? null, 'is_active' => $request->boolean('is_active', true)]);
+        \App\Services\MonthlyBilling::rebuild($plan->load('student'));
+
+        return back()->with('status', 'حُفظ الاشتراك وأُعيد حساب أشهره. الدفعات السابقة محفوظة وتوزَّع على الأشهر تلقائياً.');
+    }
+
+    public function destroyPlan(\App\Models\StudentFeePlan $plan)
+    {
+        $plan->delete(); // تُحذف مستحقات أشهره، والدفعات تبقى رصيداً للطالب
+
+        return back()->with('status', 'أُلغي الاشتراك الشهري وحُذفت مستحقات أشهره. الدفعات بقيت في حساب الطالب.');
     }
 
     public function statementPrint(Student $student)
@@ -203,7 +266,7 @@ class FeeController extends Controller
     public function items()
     {
         return view('admin.fees.items', [
-            'items' => FeeItem::with('gradeLevel')->withCount('charges')->withSum('charges', 'amount')->orderByDesc('is_active')->orderBy('name')->get(),
+            'items' => FeeItem::with('gradeLevel')->withCount(['charges', 'plans'])->withSum('charges', 'amount')->orderByDesc('is_active')->orderBy('name')->get(),
             'grades' => GradeLevel::orderBy('sort_order')->get(),
         ]);
     }
@@ -226,6 +289,12 @@ class FeeController extends Controller
     /** إضافة البند لكل طالب منتظم في نطاقه لم يُضف له من قبل */
     public function applyItem(Request $request, FeeItem $item)
     {
+        if ($item->isMonthly()) {
+            $n = \App\Services\MonthlyBilling::enroll($item, $request->user()->id);
+
+            return back()->with('status', $n ? "اشترك {$n} طالب في «{$item->name}». بداية استحقاق كل طالب = بداية البند أو تاريخ التحاقه إن كان بعدها، وتُضاف الأشهر لحساباتهم عند حلول كل شهر."
+                : 'كل الطلاب في نطاق هذا البند مشتركون مسبقاً.');
+        }
         $students = Student::where('is_active', true)
             ->when($item->grade_level_id, fn ($w) => $w->whereHas('section', fn ($s) => $s->where('grade_level_id', $item->grade_level_id)))
             ->whereDoesntHave('charges', fn ($c) => $c->where('fee_item_id', $item->id)->where('kind', 'charge'))->get();
@@ -237,9 +306,17 @@ class FeeController extends Controller
         return back()->with('status', $students->count() ? "أُضيف «{$item->name}» لـ{$students->count()} طالب." : 'كل الطلاب في نطاق هذا البند أُضيف لهم مسبقاً.');
     }
 
+    /** إظهار الرسوم (الأشهر والمتبقي) للطالب وولي الأمر في البوابة */
+    public function portalToggle(Request $request)
+    {
+        \App\Models\Setting::put('fees_in_portal', $request->boolean('show') ? '1' : '0');
+
+        return back()->with('status', $request->boolean('show') ? 'أصبحت الرسوم الشهرية والمتبقي تظهر للطالب في البوابة.' : 'أُخفيت الرسوم عن بوابة الطالب.');
+    }
+
     public function destroyItem(FeeItem $item)
     {
-        if ($item->charges()->exists()) {
+        if ($item->charges()->exists() || $item->plans()->exists()) {
             return back()->with('warning', 'لا يمكن حذف بند أُضيف لحسابات طلاب. أوقفه بدلاً من ذلك، أو احذفه من حسابات الطلاب أولاً.');
         }
         $item->delete();
@@ -253,10 +330,25 @@ class FeeController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'grade_level_id' => ['nullable', 'exists:grade_levels,id'],
             'amount' => ['required', 'numeric', 'min:0.01', 'max:1000000'],
+            'frequency' => ['nullable', 'in:once,monthly'],
+            'start_month' => ['nullable', 'required_if:frequency,monthly', 'date_format:Y-m'],
+            'end_month' => ['nullable', 'required_if:frequency,monthly', 'date_format:Y-m'],
             'due_date' => ['nullable', 'date'],
-        ], [], ['name' => 'اسم البند', 'amount' => 'المبلغ', 'due_date' => 'تاريخ الاستحقاق']);
+        ], ['start_month.required_if' => 'حدّد شهر بداية الرسوم الشهرية.', 'end_month.required_if' => 'حدّد شهر نهاية الرسوم الشهرية.'],
+            ['name' => 'اسم البند', 'amount' => 'المبلغ', 'due_date' => 'تاريخ الاستحقاق']);
+        $monthly = ($d['frequency'] ?? 'once') === 'monthly';
+        if ($monthly && $d['end_month'] < $d['start_month']) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['end_month' => 'شهر النهاية يجب أن يكون بعد شهر البداية.']);
+        }
 
-        return $d + ['is_active' => $request->boolean('is_active', true)];
+        return [
+            'name' => $d['name'], 'grade_level_id' => $d['grade_level_id'] ?? null, 'amount' => $d['amount'],
+            'frequency' => $monthly ? 'monthly' : 'once',
+            'start_month' => $monthly ? $d['start_month'].'-01' : null,
+            'end_month' => $monthly ? $d['end_month'].'-01' : null,
+            'due_date' => $monthly ? null : ($d['due_date'] ?? null),
+            'is_active' => $request->boolean('is_active', true),
+        ];
     }
 
     // ===== المقبوضات =====

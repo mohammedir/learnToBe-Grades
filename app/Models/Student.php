@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 /** الطالب، وهو أيضاً حساب دخول لبوابة الطلاب (برقم الهوية) */
 class Student extends Authenticatable
 {
-    protected $fillable = ['section_id', 'name', 'gender', 'national_id', 'birth_date', 'phone', 'phone2', 'is_active', 'enrollment_status', 'status_reason', 'status_date', 'status_changed_by'];
+    protected $fillable = ['section_id', 'name', 'gender', 'national_id', 'birth_date', 'phone', 'phone2', 'is_active', 'joined_at', 'enrollment_status', 'status_reason', 'status_date', 'status_changed_by'];
 
     /** حالة قيد الطالب. غير «منتظم» = لا يظهر في كشوف الرصد ولا يُحسب في نسب الإكمال، وتبقى درجاته محفوظة */
     public const ENROLLMENT = [
@@ -26,6 +26,7 @@ class Student extends Authenticatable
         return [
             'birth_date' => 'date',
             'status_date' => 'date',
+            'joined_at' => 'date',
             'is_active' => 'boolean',
             'password' => 'hashed',
             'initial_password' => 'encrypted',
@@ -41,6 +42,11 @@ class Student extends Authenticatable
     public function charges(): HasMany
     {
         return $this->hasMany(StudentCharge::class);
+    }
+
+    public function feePlans(): HasMany
+    {
+        return $this->hasMany(StudentFeePlan::class);
     }
 
     public function payments(): HasMany
